@@ -8,6 +8,16 @@ import os
 import platform
 import argparse
 
+# cx_Freeze compatibility: Set _MEIPASS for eel (which expects PyInstaller)
+# This must be done BEFORE importing eel or GUI
+if not hasattr(sys, '_MEIPASS'):
+    if getattr(sys, 'frozen', False):
+        # Running in a cx_Freeze bundle
+        sys._MEIPASS = os.path.dirname(sys.executable)
+    else:
+        # Running in normal Python environment
+        sys._MEIPASS = os.path.abspath(os.path.dirname(__file__))
+
 # If we're in windowed mode, we need to have stdout/stderr because the
 # GUI/argparse/anything will try to write to stderr/stdout whenever it feels
 # like it and will cause a crash on import
@@ -23,14 +33,17 @@ if sys.stdout is None:
 
 from version import version
 from R20Converter import R20Converter
+GUI = None
+GUI_ERROR = None
 try:
     from GUI import GUI
-except:
+except Exception as e:
     # Because fuck you python and cx_freeze and mac and everything
     try:
         from GUI import GUI
-    except:
+    except Exception as e2:
         GUI = None
+        GUI_ERROR = str(e2)
 
 parser = argparse.ArgumentParser(description="R20Converter v{}".format(version), epilog="Convert Roll20 campaigns into Foundry VTT worlds or modules.")
 parser.add_argument("path", metavar="destination-directory", help="The destination directory in Data/worlds/ or Data/modules/")
@@ -86,13 +99,24 @@ parser.add_argument("--assets-directory", default="assets", help="The directory 
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 1 and GUI is not None:
-        try:
-            GUI.start()
-            sys.exit(0)
-        except Exception as e:
-            print(e)
-            pass
+    if len(sys.argv) == 1:
+        if GUI is not None:
+            try:
+                GUI.start()
+                sys.exit(0)
+            except Exception as e:
+                print("Error starting GUI:")
+                print(e)
+                try:
+                    import traceback
+                    traceback.print_exc()
+                except:
+                    pass
+        else:
+            if GUI_ERROR:
+                print("GUI could not be loaded:")
+                print(GUI_ERROR)
+            print("\nRunning in CLI mode. Use --help for usage information.")
 
     args = parser.parse_args()
 

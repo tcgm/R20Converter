@@ -17,3 +17,5 @@ client/dist
 electron/
 stdout.log
 stderr.log
+.history/
+.vscode/

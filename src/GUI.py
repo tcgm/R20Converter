@@ -41,7 +41,26 @@ class GUIClass:
     def start(self):
         # On windows and mac, use bundled electron
         if platform.system() in ['Windows', 'Darwin']:
-            return eel.start('index.html', port=0, mode="custom", custom_callback=self.PopenElectron)
+            # Start eel web server without blocking, then launch electron pointing at it
+            import threading
+            
+            # Get a free port
+            import socket
+            sock = socket.socket()
+            sock.bind(('localhost', 0))
+            port = sock.getsockname()[1]
+            sock.close()
+            
+            # Launch electron in a separate thread after server starts
+            def launch_electron():
+                import time
+                time.sleep(1)  # Give server time to start
+                self.PopenElectron(port)
+            
+            threading.Thread(target=launch_electron, daemon=True).start()
+            
+            # Start eel server (blocking)
+            return eel.start('index.html', port=port, mode=None, block=True)
 
         # On linux, try chrome then default
         try:
@@ -49,15 +68,32 @@ class GUIClass:
         except:
             eel.start('index.html', port=0, mode="default")
 
-    def PopenElectron(self, args, urls):
+    def PopenElectron(self, port):
+        url = f"http://localhost:{port}/index.html"
+        
         if platform.system() == 'Darwin':
             path = "Electron.app"
             if not os.path.exists(path):
                 path = os.path.join(os.path.dirname(os.path.dirname(sys.executable)), "Resources", "Electron.app")
-            cmd = ["open", "-a", path, "--args"]
+            cmd = ["open", "-a", path, "--args", url]
         else:
-            cmd = ["electron/electron"]
-        cmd += args + [';'.join(urls)]
+            # Try npm-installed electron first, then fall back to bundled electron directory
+            electron_paths = [
+                "client/node_modules/.bin/electron.cmd",  # npm installed (dev)
+                "client/node_modules/electron/dist/electron.exe",  # npm installed (packaged)
+                "electron/electron.exe",  # manually downloaded (legacy)
+            ]
+            electron_exe = None
+            for path in electron_paths:
+                if os.path.exists(path):
+                    electron_exe = path
+                    break
+            
+            if not electron_exe:
+                raise FileNotFoundError("Electron not found. Please run 'npm install' in the client directory.")
+            
+            cmd = [electron_exe, url]
+        
         return subprocess.Popen(cmd)
 
     def loadCampaign(self, file_type, path):

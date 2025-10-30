@@ -1,4 +1,5 @@
 import sys
+import os
 from cx_Freeze import setup, Executable
 from src.version import version
 
@@ -15,7 +16,8 @@ buildOptions = {
             ("README.md", "README.md"),
             ("README.html", "README.html"),
             ("templates", "templates"),
-            ("client/dist", "client/dist")
+            ("client/dist", "client/dist"),
+            ("client/node_modules/electron/dist", "client/node_modules/electron/dist")
         ]
     },
     "bdist_mac": {
@@ -32,7 +34,6 @@ buildOptions = {
 base = None
 if sys.platform == "win32":
     base = "Win32GUI"
-    buildOptions["build_exe"]["include_files"].append(("electron", "electron"))
     buildOptions["build_exe"]["includes"].append("tkinter")
     buildOptions["build_exe"]["excludes"].append("wx")
     buildOptions["build_exe"]["excludes"].append("numpy")

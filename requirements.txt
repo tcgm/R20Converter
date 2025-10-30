@@ -1,0 +1,13 @@
+# Core dependencies
+requests
+pillow
+python-slugify
+matplotlib
+eel
+
+# Additional dependencies
+bottle-websocket
+numpy
+
+# Build dependency (for creating executables)
+cx-Freeze
