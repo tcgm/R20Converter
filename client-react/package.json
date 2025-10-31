@@ -1,0 +1,47 @@
+{
+    "name": "r20converter-react",
+    "version": "0.1.0",
+    "private": true,
+    "author": "TCGM",
+    "description": "React/Chakra UI frontend for R20Converter",
+    "scripts": {
+        "start": "react-scripts start",
+        "build": "react-scripts build",
+        "test": "react-scripts test",
+        "eject": "react-scripts eject"
+    },
+    "eslintConfig": {
+        "extends": [
+            "react-app"
+        ]
+    },
+    "browserslist": {
+        "production": [
+            ">0.2%",
+            "not dead",
+            "not op_mini all"
+        ],
+        "development": [
+            "last 1 chrome version",
+            "last 1 firefox version",
+            "last 1 safari version"
+        ]
+    },
+    "dependencies": {
+        "@chakra-ui/icons": "^2.2.4",
+        "@chakra-ui/react": "^2.10.9",
+        "@emotion/react": "^11.14.0",
+        "@emotion/styled": "^11.14.1",
+        "electron": "^28.3.3",
+        "framer-motion": "^10.18.0",
+        "react": "^18.3.1",
+        "react-dom": "^18.3.1",
+        "react-scripts": "^5.0.1"
+    },
+    "devDependencies": {
+        "@types/node": "^24.9.2",
+        "@types/react": "^19.2.2",
+        "@types/react-dom": "^19.2.2",
+        "typescript": "^5.9.3"
+    }
+}

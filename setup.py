@@ -16,8 +16,8 @@ buildOptions = {
             ("README.md", "README.md"),
             ("README.html", "README.html"),
             ("templates", "templates"),
-            ("client/dist", "client/dist"),
-            ("client/node_modules/electron/dist", "client/node_modules/electron/dist")
+            ("client-react/build", "client-react/build"),
+            ("client-react/node_modules/electron/dist", "client-react/node_modules/electron/dist")
         ]
     },
     "bdist_mac": {

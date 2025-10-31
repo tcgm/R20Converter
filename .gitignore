@@ -14,8 +14,13 @@ ogl-sheet.html
 5e-sheet.html
 client/node_modules
 client/dist
+client-react/node_modules
+client-react/dist
 electron/
 stdout.log
 stderr.log
 .history/
 .vscode/
+node_modules/
+*/node_modules/
+*/dist/

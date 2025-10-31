@@ -97,11 +97,11 @@ if ($useConda) {
     & ".\venv\Scripts\Activate.ps1"
 }
 
-# Build client (Vue.js)
+# Build client (React + TypeScript)
 if (-not $SkipClient) {
     Write-Host ""
-    Write-Host "Building client (Vue.js)..." -ForegroundColor Cyan
-    Push-Location client
+    Write-Host "Building client (React + TypeScript)..." -ForegroundColor Cyan
+    Push-Location client-react
     
     # Check if node_modules exists and has electron
     if (-not (Test-Path "node_modules")) {
@@ -131,7 +131,7 @@ if (-not $SkipClient) {
     }
     
     Pop-Location
-    Write-Host "[OK] Client built successfully" -ForegroundColor Green
+    Write-Host "[OK] React client built successfully" -ForegroundColor Green
 } else {
     Write-Host "Skipping client build" -ForegroundColor Yellow
 }
