@@ -41,10 +41,26 @@ class Scenes(DatabaseFile):
             debug_scene = None
             for index, page in enumerate(self._pages):
                 if page["name"] == debug_page:
-                    debug_scene = Scene(self, page, index, page["id"])
+                    try:
+                        debug_scene = Scene(self, page, index, page["id"])
+                    except Exception as e:
+                        self.logError(f"Error creating debug scene '{page['name']}': {e}")
+                        import traceback
+                        traceback.print_exc()
                     break
-            return [debug_scene]
-        return [Scene(self, page, index, self._campaign["playerpageid"]) for index, page in enumerate(self._pages)]
+            return [debug_scene] if debug_scene else []
+        
+        scenes = []
+        for index, page in enumerate(self._pages):
+            try:
+                scene = Scene(self, page, index, self._campaign["playerpageid"])
+                scenes.append(scene)
+            except Exception as e:
+                page_name = page.get("name", f"Page {index}")
+                self.logError(f"Error creating scene '{page_name}': {e}. Skipping this scene.")
+                import traceback
+                traceback.print_exc()
+        return scenes
 
 class Scene(Entity):
     # "isometric" and "dimetric" grids are not supported
@@ -244,261 +260,301 @@ class Scene(Entity):
                 
         total_walls = len(walls)
         for zid in ids_to_display:
-            graphic = self.findItemByID(page, zid, "graphics")
-            text = self.findItemByID(page, zid, "texts")
-            path = self.findItemByID(page, zid, "paths")
-            door = self.findItemByID(page, zid, "doors")
-            window = self.findItemByID(page, zid, "windows")
-            obj = graphic or text or path or door or window
-            if obj is None or (graphic is not None and graphic["imgsrc"] == ""):
-                continue
-            tile_image = None
-            if door or window:
-                layer = "walls"
-            else:
-                layer = obj["layer"]
-                left = safeCast(int, obj["left"], 0)
-                top = safeCast(int, obj["top"], 0)
-                # Jumpgate uses x/y instead of left/top
-                x = safeCast(int, obj.get("x", 0), 0)
-                y = safeCast(int, obj.get("y", 0), 0)
-                if left == 0 and top == 0 and (x != 0 or y != 0):
-                    left = x
-                    top = y
-                tile_width = safeCast(int, obj["width"], 0)
-                tile_height = safeCast(int, obj["height"], 0)
-                rotation = safeCast(float, obj["rotation"], 0)
-            tiles = (map_tiles if layer == "map" else objects_tiles)
-
-            if graphic and layer != "walls" and (bg is None or graphic != bg):
-                # The character might have been deleted, but the graphic still represents a token
-                char_id = graphic["represents"]
-                emits_light = Token.emitsLight(graphic)
-                has_status_markers = graphic.get("statusmarkers", "") != ""
-                (dradius, lradius) = Token.getLightRadius(graphic)
-                shows_name = graphic["showname"] and graphic["name"] != ""
-                
-                if emits_light:
-                    if lradius == 0 and dradius == 0:
-                        emits_light = False
-                # This is a token, not a tile
-                if char_id != "" or emits_light or shows_name or has_status_markers:
-                    token = Token(Entity.normalizeID(char_id), "", graphic)
-                    # Redo the dim/bright depending on the token size in this map
-                    token.setupLighting(lradius, dradius, 
-                                        page["scale_number"], page["scale_units"], orig_grid_size)
-
-                    if self.getArgument("use_original_image_urls", False):
-                        token_image = graphic["imgsrc"]
-                    else:
-                        filename = self.getImageFilename(os.path.join(zip_page_path, "graphics"), graphic["imgsrc"], graphic["id"])
-                        dest = self.getImageFilename(os.path.join("scenes", "tokens", safe_name), graphic["imgsrc"], "token_" + str(len(tokens)))
-                        if self.getArgument("json", False):
-                            (_, token_image) = self.downloadResource(graphic["imgsrc"], dest, type="actors")
-                        else:
-                            (_, token_image) = self.copyZipFile(graphic["imgsrc"], filename, dest, type="actors")
-                    token.token_filename = token_image
-
-                    # We drop the token object and make it into the dict
-                    token = token.getDict()
-                    bar1_link = graphic["bar1_link"]
-                    bar2_link = graphic["bar2_link"]
-                    char = self.findID(char_id, "character")
-                    if char:
-                        hp_id = "unknown"
-                        npc = False
-                        for attr in char["attributes"]:
-                            if attr["name"] == "hp":
-                                hp_id = attr["id"]
-                            elif attr["name"] == "npc":
-                                value = str(attr["current"]).lower()
-                                npc = not (value == "0" or value == "" or value == "false" or value == "no")
-                        if bar1_link == hp_id or self.getArgument("force_hp_for_token_bar1", False):
-                            token["bar1"]["attribute"] = "attributes.hp"
-                        if bar2_link == hp_id or self.getArgument("force_hp_for_token_bar2", False):
-                            token["bar2"]["attribute"] = "attributes.hp"
-                        if not npc:
-                            token["actorLink"] = True
-                            token["actorData"] = {}
-                    token["_id"] = self.genID()
-                    token["hidden"] = (layer == "gmlayer")
-                    x = (left - (tile_width / 2))
-                    y = (top - (tile_height / 2))
-                    token["x"] = int(margin_left + x * grid_multiplier)
-                    token["y"] = int(margin_top + y * grid_multiplier)
-                    # Token size is in grid units, so we use snapping_increment instead of grid_multiplier
-                    token["width"] = token["width"] / (snapping_increment if snapping_increment else 1)
-                    token["height"] = token["height"] / (snapping_increment if snapping_increment else 1)
-                    # Store the token id mapping for the Combat database
-                    page_tokens = self.token_ids.setdefault(page["id"], {})
-                    page_tokens[graphic["id"]] = token["_id"]
-                    if not self._needsCleanup(x, y, tile_width, tile_height, width, height):
-                        tokens.append(token)
-                else:
-                    if graphic["imgsrc"] == "/images/character.png":
-                        tile_image = "icons/svg/mystery-man.svg"
-                    elif graphic["imgsrc"] == "/images/dead.png":
-                        tile_image = "icons/svg/light.svg"
-                    elif self.getArgument("use_original_image_urls", False):
-                        tile_image = graphic["imgsrc"]
-                    else:
-                        filename = self.getImageFilename(os.path.join(zip_page_path, "graphics"), graphic["imgsrc"], graphic["id"])
-                        if self.isDrawing(graphic):
-                            basename = "drawing_" + str(len(drawings))
-                        else:
-                            basename = "tile_" + str(len(tiles))
-                        dest = self.getImageFilename(os.path.join("scenes", "tiles", safe_name), graphic["imgsrc"], basename)
-                        if self.getArgument("json", False):
-                            (_, tile_image) = self.downloadResource(graphic["imgsrc"], dest, type="tiles")
-                        else:
-                            (_, tile_image) = self.copyZipFile(graphic["imgsrc"], filename, dest, type="tiles")
-            elif graphic and layer == "walls" and Token.emitsLight(graphic):
-                # NOTE: We ignore tokens in the dynamic layer that are not emitting light.
-                (dradius, lradius) = Token.getLightRadius(graphic)
-                (dim, bright) = Token.computeLighting(lradius, dradius,
-                                                      tile_width, tile_height,
-                                                      page["scale_number"], page["scale_units"], orig_grid_size)
-                if dim > 0 or bright > 0:
-                    try:
-                        angle = int(Token.lightAngle(graphic))
-                        if angle == 360:
-                            angle = 0
-                    except:
-                        angle = 0
-                    try:
-                        rotation = graphic["rotation"]
-                    except:
-                        rotation = 0
-                    if angle != 0:
-                        rotation = (rotation + 180) % 360
-                    light = {"_id": self.genID(),
-                             "flags": {},
-                             "t": "l",
-                             # light object get placed at the center of the graphic
-                             "x": int(margin_left + left * grid_multiplier),
-                             "y": int(margin_top + top * grid_multiplier),
-                             "dim": dim,
-                             "hidden": False,
-                             "bright": bright,
-                             "angle": angle,
-                             "rotation": rotation,
-                             "tintAlpha": 0.5,
-                             "darknessThreshold": 0,
-                             "lightAnimation": {
-                                "speed": 5,
-                                "intensity": 5
-                             },
-                             }
-                    x = (left - (tile_width / 2))
-                    y = (top - (tile_height / 2))
-                    # Check if light spills into the scene even if the graphic itself is outside of it
-                    if not self._needsCleanup(x, y, tile_width, tile_height, width, height):
-                        lights.append(light)
-            elif text and text["text"].strip() != "":
-                # NOTE: We ignore text items without any text.. there's a lot of those...
-                # graphic's left/top position is for the rotation point (center of image)
-
-                if tile_width == 0 or tile_height == 0:
-                    (tile_width, tile_height) = self.getTextSize(text["text"], text["font_family"], text["font_size"], rotation)
-
-                x = (left - (tile_width / 2))
-                y = (top - (tile_height / 2))
-                # Drawing author can't be null or empty string, so give an invalid id instead
-                drawing = {"_id": self.genID(),
-                            "flags": {},
-                            "x": int(margin_left + x * grid_multiplier),
-                            "y": int(margin_top + y * grid_multiplier),
-                            "z": 10 * len(drawings),
-                            "width": int(tile_width * grid_multiplier),
-                            "height": int(tile_height * grid_multiplier),
-                            "rotation": rotation,
-                            "hidden": layer == "gmlayer" or layer == "walls",
-                            "locked": layer == "map",
-                            "author": Entity.normalizeID(text["controlledby"]) or ""
-                }
-                drawing = self.createTextDrawing(drawing, text)
-                drawings.append(drawing)
-            elif path and layer != "walls":
-                tile_width = tile_width * path["scaleX"]
-                tile_height = tile_height * path["scaleY"]
-                x = (left - (tile_width / 2))
-                y = (top - (tile_height / 2))
-                drawing = {"_id": self.genID(),
-                            "flags": {},
-                            "x": int(margin_left + x * grid_multiplier),
-                            "y": int(margin_top + y * grid_multiplier),
-                            "z": 10 * len(drawings),
-                            "width": int(tile_width * grid_multiplier),
-                            "height": int(tile_height * grid_multiplier),
-                            "rotation": rotation,
-                            "hidden": layer == "gmlayer" or layer == "walls",
-                            "locked": layer == "map",
-                            "author": Entity.normalizeID(path["controlledby"]) or ""
-                }
-                (drawing, drawing_width, drawing_height) = self.createPathDrawing(drawing, path)
-                # Jumpgate uses x,y instead of top/left and a 0,0 width/height, so we need to get the size from the points
-                tile_width = drawing_width * path["scaleX"]
-                tile_height = drawing_height * path["scaleY"]
-                x = (left - (tile_width / 2))
-                y = (top - (tile_height / 2))
-                points = drawing["points"]
-                if grid_multiplier != 1:
-                    points = [[int(x * grid_multiplier), int(y * grid_multiplier)] for (x, y) in points]
-                drawing.update({
-                    "x": int(margin_left + x * grid_multiplier),
-                    "y": int(margin_top + y * grid_multiplier),
-                    "width": int(tile_width * grid_multiplier),
-                    "height": int(tile_height * grid_multiplier),
-                    "points": points
-                })
-                drawings.append(drawing)
-            elif path and layer == "walls":
-                # Since Jumpgate, a path's width/height needs to be calculated
-                (polygon, path_type, tile_width, tile_height) = self.pathToPolygonList(path, tile_width, tile_height)
-                drawing_width = tile_width * path["scaleX"]
-                drawing_height = tile_height * path["scaleY"]
-                # path's left/top position is for the center of the image
-                left = (left - (drawing_width / 2))
-                top = (top - (drawing_height / 2))
-                barrierType = path.get("barrierType", "wall")
-                oneWayReversed = path.get("oneWayReversed", False)
-                if path_type == PATH_TYPE.CIRCLE:
-                    self.logInfo("Circle in the dynamic layer! Not supported!")
+            try:
+                graphic = self.findItemByID(page, zid, "graphics")
+                text = self.findItemByID(page, zid, "texts")
+                path = self.findItemByID(page, zid, "paths")
+                door = self.findItemByID(page, zid, "doors")
+                window = self.findItemByID(page, zid, "windows")
+                obj = graphic or text or path or door or window
+                if obj is None or (graphic is not None and graphic["imgsrc"] == ""):
                     continue
-                previous_point = None
-                previous_point_idx = 0
-                total_walls += len(polygon) - 1
-                for point_idx, point in enumerate(polygon):
-                    # Convert x/y positions according to the scaling factor
-                    point = (point[0] * path["scaleX"], point[1] * path["scaleY"])
-                    if previous_point is None:
+                tile_image = None
+                if door or window:
+                    layer = "walls"
+                else:
+                    layer = obj["layer"]
+                    left = safeCast(int, obj["left"], 0)
+                    top = safeCast(int, obj["top"], 0)
+                    # Jumpgate uses x/y instead of left/top
+                    x = safeCast(int, obj.get("x", 0), 0)
+                    y = safeCast(int, obj.get("y", 0), 0)
+                    if left == 0 and top == 0 and (x != 0 or y != 0):
+                        left = x
+                        top = y
+                    tile_width = safeCast(int, obj["width"], 0)
+                    tile_height = safeCast(int, obj["height"], 0)
+                    rotation = safeCast(float, obj["rotation"], 0)
+                tiles = (map_tiles if layer == "map" else objects_tiles)
+
+                if graphic and layer != "walls" and (bg is None or graphic != bg):
+                # The character might have been deleted, but the graphic still represents a token
+                    char_id = graphic["represents"]
+                    emits_light = Token.emitsLight(graphic)
+                    has_status_markers = graphic.get("statusmarkers", "") != ""
+                    (dradius, lradius) = Token.getLightRadius(graphic)
+                    shows_name = graphic["showname"] and graphic["name"] != ""
+                
+                    if emits_light:
+                        if lradius == 0 and dradius == 0:
+                            emits_light = False
+                    # This is a token, not a tile
+                    if char_id != "" or emits_light or shows_name or has_status_markers:
+                        token = Token(Entity.normalizeID(char_id), "", graphic)
+                        # Redo the dim/bright depending on the token size in this map
+                        token.setupLighting(lradius, dradius, 
+                                            page["scale_number"], page["scale_units"], orig_grid_size)
+
+                        if self.getArgument("use_original_image_urls", False):
+                            token_image = graphic["imgsrc"]
+                        else:
+                            filename = self.getImageFilename(os.path.join(zip_page_path, "graphics"), graphic["imgsrc"], graphic["id"])
+                            dest = self.getImageFilename(os.path.join("scenes", "tokens", safe_name), graphic["imgsrc"], "token_" + str(len(tokens)))
+                            if self.getArgument("json", False):
+                                (_, token_image) = self.downloadResource(graphic["imgsrc"], dest, type="actors")
+                            else:
+                                (_, token_image) = self.copyZipFile(graphic["imgsrc"], filename, dest, type="actors")
+                        token.token_filename = token_image
+
+                        # We drop the token object and make it into the dict
+                        token = token.getDict()
+                        bar1_link = graphic["bar1_link"]
+                        bar2_link = graphic["bar2_link"]
+                        char = self.findID(char_id, "character")
+                        if char:
+                            hp_id = "unknown"
+                            npc = False
+                            for attr in char["attributes"]:
+                                if attr["name"] == "hp":
+                                    hp_id = attr["id"]
+                                elif attr["name"] == "npc":
+                                    value = str(attr["current"]).lower()
+                                    npc = not (value == "0" or value == "" or value == "false" or value == "no")
+                            if bar1_link == hp_id or self.getArgument("force_hp_for_token_bar1", False):
+                                token["bar1"]["attribute"] = "attributes.hp"
+                            if bar2_link == hp_id or self.getArgument("force_hp_for_token_bar2", False):
+                                token["bar2"]["attribute"] = "attributes.hp"
+                            if not npc:
+                                token["actorLink"] = True
+                                token["actorData"] = {}
+                        token["_id"] = self.genID()
+                        token["hidden"] = (layer == "gmlayer")
+                        x = (left - (tile_width / 2))
+                        y = (top - (tile_height / 2))
+                        token["x"] = int(margin_left + x * grid_multiplier)
+                        token["y"] = int(margin_top + y * grid_multiplier)
+                        # Token size is in grid units, so we use snapping_increment instead of grid_multiplier
+                        token["width"] = token["width"] / (snapping_increment if snapping_increment else 1)
+                        token["height"] = token["height"] / (snapping_increment if snapping_increment else 1)
+                        # Store the token id mapping for the Combat database
+                        page_tokens = self.token_ids.setdefault(page["id"], {})
+                        page_tokens[graphic["id"]] = token["_id"]
+                        if not self._needsCleanup(x, y, tile_width, tile_height, width, height):
+                            tokens.append(token)
+                    else:
+                        if graphic["imgsrc"] == "/images/character.png":
+                            tile_image = "icons/svg/mystery-man.svg"
+                        elif graphic["imgsrc"] == "/images/dead.png":
+                            tile_image = "icons/svg/light.svg"
+                        elif self.getArgument("use_original_image_urls", False):
+                            tile_image = graphic["imgsrc"]
+                        else:
+                            filename = self.getImageFilename(os.path.join(zip_page_path, "graphics"), graphic["imgsrc"], graphic["id"])
+                            if self.isDrawing(graphic):
+                                basename = "drawing_" + str(len(drawings))
+                            else:
+                                basename = "tile_" + str(len(tiles))
+                            dest = self.getImageFilename(os.path.join("scenes", "tiles", safe_name), graphic["imgsrc"], basename)
+                            if self.getArgument("json", False):
+                                (_, tile_image) = self.downloadResource(graphic["imgsrc"], dest, type="tiles")
+                            else:
+                                (_, tile_image) = self.copyZipFile(graphic["imgsrc"], filename, dest, type="tiles")
+                elif graphic and layer == "walls" and Token.emitsLight(graphic):
+                    # NOTE: We ignore tokens in the dynamic layer that are not emitting light.
+                    (dradius, lradius) = Token.getLightRadius(graphic)
+                    (dim, bright) = Token.computeLighting(lradius, dradius,
+                                                          tile_width, tile_height,
+                                                          page["scale_number"], page["scale_units"], orig_grid_size)
+                    if dim > 0 or bright > 0:
+                        try:
+                            angle = int(Token.lightAngle(graphic))
+                            if angle == 360:
+                                angle = 0
+                        except:
+                            angle = 0
+                        try:
+                            rotation = graphic["rotation"]
+                        except:
+                            rotation = 0
+                        if angle != 0:
+                            rotation = (rotation + 180) % 360
+                        light = {"_id": self.genID(),
+                                 "flags": {},
+                                 "t": "l",
+                                 # light object get placed at the center of the graphic
+                                 "x": int(margin_left + left * grid_multiplier),
+                                 "y": int(margin_top + top * grid_multiplier),
+                                 "dim": dim,
+                                 "hidden": False,
+                                 "bright": bright,
+                                 "angle": angle,
+                                 "rotation": rotation,
+                                 "tintAlpha": 0.5,
+                                 "darknessThreshold": 0,
+                                 "lightAnimation": {
+                                    "speed": 5,
+                                    "intensity": 5
+                                 },
+                                 }
+                        x = (left - (tile_width / 2))
+                        y = (top - (tile_height / 2))
+                        # Check if light spills into the scene even if the graphic itself is outside of it
+                        if not self._needsCleanup(x, y, tile_width, tile_height, width, height):
+                            lights.append(light)
+                elif text and text["text"].strip() != "":
+                    # NOTE: We ignore text items without any text.. there's a lot of those...
+                    # graphic's left/top position is for the rotation point (center of image)
+
+                    if tile_width == 0 or tile_height == 0:
+                        (tile_width, tile_height) = self.getTextSize(text["text"], text["font_family"], text["font_size"], rotation)
+
+                    x = (left - (tile_width / 2))
+                    y = (top - (tile_height / 2))
+                    # Drawing author can't be null or empty string, so give an invalid id instead
+                    drawing = {"_id": self.genID(),
+                                "flags": {},
+                                "x": int(margin_left + x * grid_multiplier),
+                                "y": int(margin_top + y * grid_multiplier),
+                                "z": 10 * len(drawings),
+                                "width": int(tile_width * grid_multiplier),
+                                "height": int(tile_height * grid_multiplier),
+                                "rotation": rotation,
+                                "hidden": layer == "gmlayer" or layer == "walls",
+                                "locked": layer == "map",
+                                "author": Entity.normalizeID(text["controlledby"]) or ""
+                    }
+                    drawing = self.createTextDrawing(drawing, text)
+                    drawings.append(drawing)
+                elif path and layer != "walls":
+                    tile_width = tile_width * path["scaleX"]
+                    tile_height = tile_height * path["scaleY"]
+                    x = (left - (tile_width / 2))
+                    y = (top - (tile_height / 2))
+                    drawing = {"_id": self.genID(),
+                                "flags": {},
+                                "x": int(margin_left + x * grid_multiplier),
+                                "y": int(margin_top + y * grid_multiplier),
+                                "z": 10 * len(drawings),
+                                "width": int(tile_width * grid_multiplier),
+                                "height": int(tile_height * grid_multiplier),
+                                "rotation": rotation,
+                                "hidden": layer == "gmlayer" or layer == "walls",
+                                "locked": layer == "map",
+                                "author": Entity.normalizeID(path["controlledby"]) or ""
+                    }
+                    (drawing, drawing_width, drawing_height) = self.createPathDrawing(drawing, path)
+                    # Jumpgate uses x,y instead of top/left and a 0,0 width/height, so we need to get the size from the points
+                    tile_width = drawing_width * path["scaleX"]
+                    tile_height = drawing_height * path["scaleY"]
+                    x = (left - (tile_width / 2))
+                    y = (top - (tile_height / 2))
+                    points = drawing["points"]
+                    if grid_multiplier != 1:
+                        points = [[int(x * grid_multiplier), int(y * grid_multiplier)] for (x, y) in points]
+                    drawing.update({
+                        "x": int(margin_left + x * grid_multiplier),
+                        "y": int(margin_top + y * grid_multiplier),
+                        "width": int(tile_width * grid_multiplier),
+                        "height": int(tile_height * grid_multiplier),
+                        "points": points
+                    })
+                    drawings.append(drawing)
+                elif path and layer == "walls":
+                    # Since Jumpgate, a path's width/height needs to be calculated
+                    (polygon, path_type, tile_width, tile_height) = self.pathToPolygonList(path, tile_width, tile_height)
+                    drawing_width = tile_width * path["scaleX"]
+                    drawing_height = tile_height * path["scaleY"]
+                    # path's left/top position is for the center of the image
+                    left = (left - (drawing_width / 2))
+                    top = (top - (drawing_height / 2))
+                    barrierType = path.get("barrierType", "wall")
+                    oneWayReversed = path.get("oneWayReversed", False)
+                    if path_type == PATH_TYPE.CIRCLE:
+                        self.logInfo("Circle in the dynamic layer! Not supported!")
+                        continue
+                    previous_point = None
+                    previous_point_idx = 0
+                    total_walls += len(polygon) - 1
+                    for point_idx, point in enumerate(polygon):
+                        # Convert x/y positions according to the scaling factor
+                        point = (point[0] * path["scaleX"], point[1] * path["scaleY"])
+                        if previous_point is None:
+                            previous_point = point
+                            previous_point_idx = point_idx
+                            continue
+                        # Finally, the Pythagore theorem from school is useful in real life
+                        wall_length = math.sqrt(math.pow(point[0] - previous_point[0], 2) + math.pow(point[1] - previous_point[1], 2))
+                        min_angle = 180.0 - self.getArgument("maximum_wall_angle")
+                        #self.logInfo("Wall length : %.2f" % wall_length)
+                        if wall_length < self.getArgument("minimum_wall_length", 0):
+                            #self.logInfo("Wall is too small, skipping.")
+                            next_idx = point_idx + 1
+                            # Don't skip if it's the last point of the polygon
+                            if next_idx != len(polygon):
+                                next_point = polygon[next_idx]
+                                angles = []
+                                for idx in range(previous_point_idx + 1, point_idx+1):
+                                    old_point = (polygon[idx][0] * path["scaleX"], polygon[idx][1] * path["scaleY"])
+                                    angles.append(self.getPointsAngle(previous_point, old_point, next_point))
+                                if min(angles) >= min_angle:
+                                    continue
+                        door_type = 1 if path["stroke"] == door_color else (2 if path["stroke"] in secret_door_colors else 0)
+                        if barrierType != "wall": 
+                            # one way walls are set a different color
+                            door_type = 0
+                        wall_a = [left + previous_point[0],
+                                    top + previous_point[1]]
+                        wall_b = [left + point[0],
+                                    top + point[1]]
+                        wall = {
+                            "_id": self.genID(),
+                            "flags": {},
+                            "c": [
+                                    int(margin_left + wall_a[0] * grid_multiplier),
+                                    int(margin_top + wall_a[1] * grid_multiplier),
+                                    int(margin_left + wall_b[0] * grid_multiplier),
+                                    int(margin_top + wall_b[1] * grid_multiplier),
+                            ],
+                            "move": 20 if page["lightrestrictmove"] or self.getArgument("restrict_movement", False) else 0,
+                            "door": door_type,
+                            "light": 0 if barrierType == "transparent" else 20,
+                            "sight": 0 if barrierType == "transparent" else 20,
+                            "sound": 0 if barrierType == "transparent" else 20,
+                            "ds": 0,
+                            "dir": 0 if barrierType == "wall" else (2 if oneWayReversed else 1)
+                        }
+                        if door_type != 0:
+                            wall["ds"] = 0
+                        wall_x = min(wall_a[0], wall_b[0])
+                        wall_y = min(wall_a[1], wall_b[1])
+                        wall_width = max(wall_a[0], wall_b[0]) - wall_x
+                        wall_height = max(wall_a[1], wall_b[1]) - wall_y
+                        if not self._needsCleanup(wall_x, wall_y, wall_width, wall_height, width, height):
+                            walls.append(wall)
                         previous_point = point
                         previous_point_idx = point_idx
-                        continue
-                    # Finally, the Pythagore theorem from school is useful in real life
-                    wall_length = math.sqrt(math.pow(point[0] - previous_point[0], 2) + math.pow(point[1] - previous_point[1], 2))
-                    min_angle = 180.0 - self.getArgument("maximum_wall_angle")
-                    #self.logInfo("Wall length : %.2f" % wall_length)
-                    if wall_length < self.getArgument("minimum_wall_length", 0):
-                        #self.logInfo("Wall is too small, skipping.")
-                        next_idx = point_idx + 1
-                        # Don't skip if it's the last point of the polygon
-                        if next_idx != len(polygon):
-                            next_point = polygon[next_idx]
-                            angles = []
-                            for idx in range(previous_point_idx + 1, point_idx+1):
-                                old_point = (polygon[idx][0] * path["scaleX"], polygon[idx][1] * path["scaleY"])
-                                angles.append(self.getPointsAngle(previous_point, old_point, next_point))
-                            if min(angles) >= min_angle:
-                                continue
-                    door_type = 1 if path["stroke"] == door_color else (2 if path["stroke"] in secret_door_colors else 0)
-                    if barrierType != "wall": 
-                        # one way walls are set a different color
-                        door_type = 0
-                    wall_a = [left + previous_point[0],
-                                top + previous_point[1]]
-                    wall_b = [left + point[0],
-                                top + point[1]]
+                elif door or window:
+                    total_walls += 1
+                    door_type = 0 if window else (2 if door['isSecret'] else 1)
+                    door_state = 0 if window else (2 if door['isLocked'] else (1 if door['isOpen'] else 0))
+                    move_restriction = 20 if door else (0 if window['isOpen'] else 20)
+                    sense_restriction = 0 if window else 20
+                    x = obj['x']
+                    y = obj['y'] * -1 # For some reason, x/y is top-left corner, and y is in the negatives
+                    wall_a = [x - obj['path']['handle0']['x'],
+                              y + obj['path']['handle0']['y']] # y is negative when it goes up so negate it 
+                    wall_b = [x - obj['path']['handle1']['x'],
+                              y + obj['path']['handle1']['y']] # y is negative when it goes up so negate it
                     wall = {
                         "_id": self.genID(),
                         "flags": {},
@@ -508,134 +564,117 @@ class Scene(Entity):
                                 int(margin_left + wall_b[0] * grid_multiplier),
                                 int(margin_top + wall_b[1] * grid_multiplier),
                         ],
-                        "move": 20 if page["lightrestrictmove"] or self.getArgument("restrict_movement", False) else 0,
+                        "move": move_restriction,
+                        "light": sense_restriction,
+                        "sight": sense_restriction,
+                        "sound": sense_restriction,
                         "door": door_type,
-                        "light": 0 if barrierType == "transparent" else 20,
-                        "sight": 0 if barrierType == "transparent" else 20,
-                        "sound": 0 if barrierType == "transparent" else 20,
-                        "ds": 0,
-                        "dir": 0 if barrierType == "wall" else (2 if oneWayReversed else 1)
+                        "ds": door_state,
+                        "dir": 0
                     }
-                    if door_type != 0:
-                        wall["ds"] = 0
                     wall_x = min(wall_a[0], wall_b[0])
                     wall_y = min(wall_a[1], wall_b[1])
                     wall_width = max(wall_a[0], wall_b[0]) - wall_x
                     wall_height = max(wall_a[1], wall_b[1]) - wall_y
                     if not self._needsCleanup(wall_x, wall_y, wall_width, wall_height, width, height):
                         walls.append(wall)
-                    previous_point = point
-                    previous_point_idx = point_idx
-            elif door or window:
-                total_walls += 1
-                door_type = 0 if window else (2 if door['isSecret'] else 1)
-                door_state = 0 if window else (2 if door['isLocked'] else (1 if door['isOpen'] else 0))
-                move_restriction = 20 if door else (0 if window['isOpen'] else 20)
-                sense_restriction = 0 if window else 20
-                x = obj['x']
-                y = obj['y'] * -1 # For some reason, x/y is top-left corner, and y is in the negatives
-                wall_a = [x - obj['path']['handle0']['x'],
-                          y + obj['path']['handle0']['y']] # y is negative when it goes up so negate it 
-                wall_b = [x - obj['path']['handle1']['x'],
-                          y + obj['path']['handle1']['y']] # y is negative when it goes up so negate it
-                wall = {
-                    "_id": self.genID(),
-                    "flags": {},
-                    "c": [
-                            int(margin_left + wall_a[0] * grid_multiplier),
-                            int(margin_top + wall_a[1] * grid_multiplier),
-                            int(margin_left + wall_b[0] * grid_multiplier),
-                            int(margin_top + wall_b[1] * grid_multiplier),
-                    ],
-                    "move": move_restriction,
-                    "light": sense_restriction,
-                    "sight": sense_restriction,
-                    "sound": sense_restriction,
-                    "door": door_type,
-                    "ds": door_state,
-                    "dir": 0
-                }
-                wall_x = min(wall_a[0], wall_b[0])
-                wall_y = min(wall_a[1], wall_b[1])
-                wall_width = max(wall_a[0], wall_b[0]) - wall_x
-                wall_height = max(wall_a[1], wall_b[1]) - wall_y
-                if not self._needsCleanup(wall_x, wall_y, wall_width, wall_height, width, height):
-                    walls.append(wall)
 
-            if tile_image:
-                # graphic's left/top position is for the rotation point (center of image)
-                x = (left - (tile_width / 2))
-                y = (top - (tile_height / 2))
-                if not self._needsCleanup(x, y, tile_width, tile_height, width, height):
-                    if self.isDrawing(graphic):
-                        drawing = {"_id": self.genID(),
-                                    "flags": {
-                                        "furnace": {
-                                            "fillType": 3,
-                                            "textureAlpha": 1,
-                                            "mirrorVert": obj["flipv"],
-                                            "mirrorHoriz": obj["fliph"],
-                                        }
-                                    },
-                                    "x": int(margin_left + x * grid_multiplier),
-                                    "y": int(margin_top + y * grid_multiplier),
-                                    "z": 10 * len(drawings),
-                                    "width": int(tile_width * grid_multiplier),
-                                    "height": int(tile_height * grid_multiplier),
-                                    "rotation": rotation,
-                                    "hidden": layer == "gmlayer" or layer == "walls",
-                                    "locked": layer == "map",
-                                    "author": Entity.normalizeID(obj["controlledby"]) or "", # invalid user (or export-as-module) will be invalid author, which means all GM
-                                    "type": "r",
-                                    "fillType": 2,
-                                    "fillColor": "#ffffff",
-                                    "fillAlpha": 0,
-                                    "strokeColor": "#ffffff",
-                                    "strokeAlpha": 0,
-                                    "strokeWidth": 0,
-                                    "texture": tile_image,
-                                    "fontFamily": "Signika",
-                                    "fontSize": 45,
-                                    "text": "",
-                                    "textAlpha": 1,
-                                    "textColor": "#ffffff",
-                                    "bezierFactor": 0,
-                                    "points": [],
+                if tile_image:
+                    # graphic's left/top position is for the rotation point (center of image)
+                    x = (left - (tile_width / 2))
+                    y = (top - (tile_height / 2))
+                    if not self._needsCleanup(x, y, tile_width, tile_height, width, height):
+                        if self.isDrawing(graphic):
+                            drawing = {"_id": self.genID(),
+                                        "flags": {
+                                            "furnace": {
+                                                "fillType": 3,
+                                                "textureAlpha": 1,
+                                                "mirrorVert": obj["flipv"],
+                                                "mirrorHoriz": obj["fliph"],
+                                            }
+                                        },
+                                        "x": int(margin_left + x * grid_multiplier),
+                                        "y": int(margin_top + y * grid_multiplier),
+                                        "z": 10 * len(drawings),
+                                        "width": int(tile_width * grid_multiplier),
+                                        "height": int(tile_height * grid_multiplier),
+                                        "rotation": rotation,
+                                        "hidden": layer == "gmlayer" or layer == "walls",
+                                        "locked": layer == "map",
+                                        "author": Entity.normalizeID(obj["controlledby"]) or "", # invalid user (or export-as-module) will be invalid author, which means all GM
+                                        "type": "r",
+                                        "fillType": 2,
+                                        "fillColor": "#ffffff",
+                                        "fillAlpha": 0,
+                                        "strokeColor": "#ffffff",
+                                        "strokeAlpha": 0,
+                                        "strokeWidth": 0,
+                                        "texture": tile_image,
+                                        "fontFamily": "Signika",
+                                        "fontSize": 45,
+                                        "text": "",
+                                        "textAlpha": 1,
+                                        "textColor": "#ffffff",
+                                        "bezierFactor": 0,
+                                        "points": [],
+                                    }
+                            drawings.append(drawing)
+                        else:
+                            if graphic["flipv"]:
+                                tile_height *= -1
+                            if graphic["fliph"]:
+                                tile_width *= -1
+                            tile = {
+                                "_id": self.genID(),
+                                "flags": {},
+                                "img": tile_image,
+                                "width": int(tile_width * grid_multiplier),
+                                "height": int(tile_height * grid_multiplier),
+                                "scale": 1, # Also seems unused
+                                "x": int(margin_left + x * grid_multiplier),
+                                "y": int(margin_top + y * grid_multiplier),
+                                "z": 10 * len(tiles),
+                                "rotation": rotation,
+                                "locked": layer == "map",
+                                "hidden": layer == "gmlayer" or layer == "walls",
+                                "alpha": 1,
+                                "overhead": False,
+                                "occlusion": {
+                                    "mode": 1,
+                                    "alpha": 0
+                                },
+                                "video": {
+                                    "loop": True,
+                                    "autoplay": True,
+                                    "volume": 0
                                 }
-                        drawings.append(drawing)
-                    else:
-                        if graphic["flipv"]:
-                            tile_height *= -1
-                        if graphic["fliph"]:
-                            tile_width *= -1
-                        tile = {
-                            "_id": self.genID(),
-                            "flags": {},
-                            "img": tile_image,
-                            "width": int(tile_width * grid_multiplier),
-                            "height": int(tile_height * grid_multiplier),
-                            "scale": 1, # Also seems unused
-                            "x": int(margin_left + x * grid_multiplier),
-                            "y": int(margin_top + y * grid_multiplier),
-                            "z": 10 * len(tiles),
-                            "rotation": rotation,
-                            "locked": layer == "map",
-                            "hidden": layer == "gmlayer" or layer == "walls",
-                            "alpha": 1,
-                            "overhead": False,
-                            "occlusion": {
-                                "mode": 1,
-                                "alpha": 0
-                            },
-                            "video": {
-                                "loop": True,
-                                "autoplay": True,
-                                "volume": 0
                             }
-                        }
-                        tiles.append(tile)
-                
-                    
+                            tiles.append(tile)
+            except Exception as e:
+                # Log the error and continue processing other items
+                obj_type = "unknown"
+                obj_name = "unknown"
+                try:
+                    if graphic:
+                        obj_type = "graphic"
+                        obj_name = graphic.get("name", graphic.get("id", "unknown"))
+                    elif text:
+                        obj_type = "text"
+                        obj_name = text.get("text", "")[:50]  # First 50 chars
+                    elif path:
+                        obj_type = "path"
+                        obj_name = path.get("id", "unknown")
+                    elif door:
+                        obj_type = "door"
+                        obj_name = door.get("id", "unknown")
+                    elif window:
+                        obj_type = "window"
+                        obj_name = window.get("id", "unknown")
+                except:
+                    pass
+                self.logInfo(f"Error processing {obj_type} '{obj_name}' (ID: {zid}): {e}. Skipping this item.")
+            
         if len(walls) != total_walls:
             self.logInfo("With a minimum wall length of %d pixels and a maximum angle between continuous walls of %d degrees, the total number of walls was decreased from %d to %d walls." % (self.getArgument("minimum_wall_length", 0), self.getArgument("maximum_wall_angle", 0), total_walls, len(walls)))
         tiles = map_tiles + objects_tiles
@@ -734,91 +773,101 @@ class Scene(Entity):
     
     def getTextSize(self, text, font_family, font_size, rotation):
         #Find the path for a specific font:
-        font_family = font_family.strip().strip("'").strip('"')
         try:
-            file = font_manager.findfont(font_family)
-        except:
-            file = None
-        if file is None:
-            # A safe default size, just in case it all fails
-            return (100, 50)
-        try:
-            font_size = int(font_size)
-        except:
-            font_size = 12
+            font_family = font_family.strip().strip("'").strip('"')
+            try:
+                file = font_manager.findfont(font_family)
+            except:
+                file = None
+            if file is None:
+                # A safe default size, just in case it all fails
+                return (100, 50)
+            try:
+                font_size = int(font_size)
+            except:
+                font_size = 12
 
-        # Load the font
-        font = ImageFont.truetype(file, font_size)
-        
-        # Get the size of the text
-        size = font.getsize(text)
-        # Add some padding to the width of the text
-        size = (size[0] + font_size, size[1] + font_size)
-        if rotation != 0:
-            # If the text is rotated, we need to calculate the bounding box
-            size = self.getRotatedBoxSize(size[0], size[1], rotation)
-        return size
+            # Load the font
+            font = ImageFont.truetype(file, font_size)
+            
+            # Get the size of the text
+            # Use getbbox instead of deprecated getsize
+            bbox = font.getbbox(text)
+            size = (bbox[2] - bbox[0], bbox[3] - bbox[1])
+            # Add some padding to the width of the text
+            size = (size[0] + font_size, size[1] + font_size)
+            if rotation != 0:
+                # If the text is rotated, we need to calculate the bounding box
+                size = self.getRotatedBoxSize(size[0], size[1], rotation)
+            return size
+        except Exception as e:
+            self.logInfo(f"Error calculating text size: {e}. Using default size.")
+            return (100, 50)
 
     def pathToPolygonList(self, path, width, height):
-        polygon = []
-        (w, h) = (width, height)
-        def add_point(x, y, w, h):
-            w = w if w > x else math.ceil(x)
-            h = h if h > y else math.ceil(y)
-            polygon.append((x, y))
-            return (int(w), int(h))
-        if path["path"] is None:
-            # Jumpgate uses path.points instead of path.path
-            points = path["points"]
-            SHAPE_TO_PATH_TYPE = {
-                "pol": PATH_TYPE.POLYGON,
-                "eli": PATH_TYPE.CIRCLE,
-                "rec": PATH_TYPE.RECTANGLE,
-                "free": PATH_TYPE.FREEHAND,
-            }
-            path_type = SHAPE_TO_PATH_TYPE.get(path["shape"], PATH_TYPE.POLYGON)
-            #for point in points:
-            #    (w, h) = add_point(point[0], point[1], w, h)
-            min_x = min([x for (x, _) in path["points"]])
-            max_x = max([x for (x, _) in path["points"]])
-            min_y = min([y for (_, y) in path["points"]])
-            max_y = max([y for (_, y) in path["points"]])
-            # Calculate width/height from the range of coordinates used by the points
-            w = max_x - min_x
-            h = max_y - min_y
-            for point in points:
-                # Remove the points's minimum x/y to the polygon to make it relative to the top-left corner
-                polygon.append((point[0] - min_x, point[1] - min_y))
-        else:
-            points = path["path"]
-            path_type = PATH_TYPE.POLYGON
-            for point in points:
-                if point[0] == "M": # First Point
-                    if point[1] is not None and point[2] is not None:
-                        (w, h) = add_point(point[1], point[2], w, h)
-                elif point[0] == "L": # A line
-                    if point[1] is not None and point[2] is not None:
-                        (w, h) = add_point(point[1], point[2], w, h)
-                elif point[0] == "Q": # Freehand
-                    if point[1] is not None and point[2] is not None and \
-                        point[3] is not None and point[4] is not None:
-                        (w, h) = add_point(point[1], point[2], w, h)
-                        (w, h) = add_point(point[3], point[4], w, h)
-                        path_type = PATH_TYPE.FREEHAND
-                elif point[0] == "C": # Circle
-                    path_type = PATH_TYPE.CIRCLE
-                elif point[0] == "Z": # End drawing (empty)
-                    pass
-                else:
-                    self.logInfo("Unknown path type: %s" % str(point))
-            if path_type == PATH_TYPE.POLYGON and len(points) == 5 and \
-                points[0][1] == 0 and points[0][2] == 0 and \
-                points[1][1] == width and points[1][2] == 0 and \
-                points[2][1] == width and points[2][2] == height and \
-                points[3][1] == 0 and points[3][2] == height and \
-                points[4][1] == 0 and points[4][2] == 0:
-                path_type = PATH_TYPE.RECTANGLE
-        return (polygon, path_type, w, h)
+        try:
+            polygon = []
+            (w, h) = (width, height)
+            def add_point(x, y, w, h):
+                w = w if w > x else math.ceil(x)
+                h = h if h > y else math.ceil(y)
+                polygon.append((x, y))
+                return (int(w), int(h))
+            if path["path"] is None:
+                # Jumpgate uses path.points instead of path.path
+                points = path["points"]
+                SHAPE_TO_PATH_TYPE = {
+                    "pol": PATH_TYPE.POLYGON,
+                    "eli": PATH_TYPE.CIRCLE,
+                    "rec": PATH_TYPE.RECTANGLE,
+                    "free": PATH_TYPE.FREEHAND,
+                }
+                path_type = SHAPE_TO_PATH_TYPE.get(path["shape"], PATH_TYPE.POLYGON)
+                #for point in points:
+                #    (w, h) = add_point(point[0], point[1], w, h)
+                min_x = min([x for (x, _) in path["points"]])
+                max_x = max([x for (x, _) in path["points"]])
+                min_y = min([y for (_, y) in path["points"]])
+                max_y = max([y for (_, y) in path["points"]])
+                # Calculate width/height from the range of coordinates used by the points
+                w = max_x - min_x
+                h = max_y - min_y
+                for point in points:
+                    # Remove the points's minimum x/y to the polygon to make it relative to the top-left corner
+                    polygon.append((point[0] - min_x, point[1] - min_y))
+            else:
+                points = path["path"]
+                path_type = PATH_TYPE.POLYGON
+                for point in points:
+                    if point[0] == "M": # First Point
+                        if point[1] is not None and point[2] is not None:
+                            (w, h) = add_point(point[1], point[2], w, h)
+                    elif point[0] == "L": # A line
+                        if point[1] is not None and point[2] is not None:
+                            (w, h) = add_point(point[1], point[2], w, h)
+                    elif point[0] == "Q": # Freehand
+                        if point[1] is not None and point[2] is not None and \
+                            point[3] is not None and point[4] is not None:
+                            (w, h) = add_point(point[1], point[2], w, h)
+                            (w, h) = add_point(point[3], point[4], w, h)
+                            path_type = PATH_TYPE.FREEHAND
+                    elif point[0] == "C": # Circle
+                        path_type = PATH_TYPE.CIRCLE
+                    elif point[0] == "Z": # End drawing (empty)
+                        pass
+                    else:
+                        self.logInfo("Unknown path type: %s" % str(point))
+                if path_type == PATH_TYPE.POLYGON and len(points) == 5 and \
+                    points[0][1] == 0 and points[0][2] == 0 and \
+                    points[1][1] == width and points[1][2] == 0 and \
+                    points[2][1] == width and points[2][2] == height and \
+                    points[3][1] == 0 and points[3][2] == height and \
+                    points[4][1] == 0 and points[4][2] == 0:
+                    path_type = PATH_TYPE.RECTANGLE
+            return (polygon, path_type, w, h)
+        except Exception as e:
+            self.logInfo(f"Error converting path to polygon: {e}. Returning empty polygon.")
+            return ([], PATH_TYPE.POLYGON, width if width else 0, height if height else 0)
 
     # Get angle between points P1, P2, P3 with the angle at P2 being returned in degrees
     def getPointsAngle(self, p1, p2, p3):

@@ -12,17 +12,23 @@ class Journal(DatabaseFile):
         handouts = []
         index = 0
         for item in folder:
-            if isinstance(item, dict):
-                dirname = "%03d - %s" % (index, item["n"])
-                handouts.extend(self.addToFolder("handout" + item["id"], item["i"], os.path.join(folder_path, dirname)))
-                index += 1
-            else:
-                handout = self.findID(item, "handout")
-                if handout != None:
-                    handouts.append(Handout(self, handout, index, folder_id, folder_path))
+            try:
+                if isinstance(item, dict):
+                    dirname = "%03d - %s" % (index, item["n"])
+                    handouts.extend(self.addToFolder("handout" + item["id"], item["i"], os.path.join(folder_path, dirname)))
                     index += 1
-                elif self.findID(item, "character") != None:
-                    index += 1
+                else:
+                    handout = self.findID(item, "handout")
+                    if handout != None:
+                        handouts.append(Handout(self, handout, index, folder_id, folder_path))
+                        index += 1
+                    elif self.findID(item, "character") != None:
+                        index += 1
+            except Exception as e:
+                item_name = item.get("n", str(item)) if isinstance(item, dict) else str(item)
+                self.logError(f"Error creating handout '{item_name}': {e}. Skipping this item.")
+                import traceback
+                traceback.print_exc()
                     
         # Look for orphan handouts and add them to the root folder
         if folder_id is None:
@@ -31,10 +37,16 @@ class Journal(DatabaseFile):
             zip_path = os.path.join(folder_path, "Orphaned Handouts")
             for handout in self._handouts:
                 if handout["id"] not in handout_ids:
-                    self.logInfo("Found Orphaned handout, adding to root; ")
-                    handouts.append(Handout(self, handout, index, folder_id, folder_path, zip_path, zip_index))
-                    index += 1
-                    zip_index += 1
+                    try:
+                        self.logInfo("Found Orphaned handout, adding to root; ")
+                        handouts.append(Handout(self, handout, index, folder_id, folder_path, zip_path, zip_index))
+                        index += 1
+                        zip_index += 1
+                    except Exception as e:
+                        handout_name = handout.get("name", handout.get("id", "unknown"))
+                        self.logError(f"Error creating orphaned handout '{handout_name}': {e}. Skipping this item.")
+                        import traceback
+                        traceback.print_exc()
 
         return handouts
 

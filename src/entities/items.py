@@ -18,17 +18,23 @@ class Items(DatabaseFile):
         index = 0
         is_items_folder = folder_name and folder_name.strip() in self.getArgument("folder_as_items", [])
         for item in folder:
-            if isinstance(item, dict):
-                dirname = "%03d - %s" % (index, item["n"])
-                items.extend(self.addToFolder("item" + item["id"], item["n"], item["i"], os.path.join(folder_path, dirname)))
-                index += 1
-            elif is_items_folder:
-                handout = self.findID(item, "handout")
-                if handout != None:
-                    items.append(Item.createItemFromHandout(self, handout, index, folder_id, folder_name, folder_path))
+            try:
+                if isinstance(item, dict):
+                    dirname = "%03d - %s" % (index, item["n"])
+                    items.extend(self.addToFolder("item" + item["id"], item["n"], item["i"], os.path.join(folder_path, dirname)))
                     index += 1
-                elif self.findID(item, "character") != None:
-                    index += 1
+                elif is_items_folder:
+                    handout = self.findID(item, "handout")
+                    if handout != None:
+                        items.append(Item.createItemFromHandout(self, handout, index, folder_id, folder_name, folder_path))
+                        index += 1
+                    elif self.findID(item, "character") != None:
+                        index += 1
+            except Exception as e:
+                item_name = item.get("n", str(item)) if isinstance(item, dict) else str(item)
+                self.logError(f"Error creating item '{item_name}': {e}. Skipping this item.")
+                import traceback
+                traceback.print_exc()
                     
         return items
 

@@ -24,7 +24,17 @@ class Actors(DatabaseFile):
         defaultLegacyEnabled = _release != "jumpgate"
 
     def genEntities(self):
-        return [Actor(self, character, index) for index, character in enumerate(self._characters)]
+        actors = []
+        for index, character in enumerate(self._characters):
+            try:
+                actor = Actor(self, character, index)
+                actors.append(actor)
+            except Exception as e:
+                char_name = character.get("name", f"Character {index}")
+                self.logError(f"Error creating actor '{char_name}': {e}. Skipping this character.")
+                import traceback
+                traceback.print_exc()
+        return actors
 
 class Token(Entity):
     DISPLAY_NONE = 0
