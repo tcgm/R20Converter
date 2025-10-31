@@ -1,0 +1,42 @@
+{
+    "name": "r20converter",
+    "version": "0.14.0",
+    "description": "Convert Roll20 campaigns to Foundry VTT worlds",
+    "private": true,
+    "scripts": {
+        "install:client": "cd client-react && npm install",
+        "build:client": "cd client-react && npm run build",
+        "build": "npm run build:client",
+        "start:python": "powershell -ExecutionPolicy Bypass -File run.ps1",
+        "start:react": "cd client-react && npm start",
+        "start": "npm run build && npm run start:python",
+        "dev": "npm run build && npm run start:python",
+        "dev:react": "cd client-react && npm start",
+        "test:client": "cd client-react && npm test"
+    },
+    "devDependencies": {
+        "concurrently": "^8.2.2"
+    },
+    "repository": {
+        "type": "git",
+        "url": "https://github.com/kakaroto/R20Converter.git"
+    },
+    "keywords": [
+        "roll20",
+        "foundry",
+        "vtt",
+        "converter"
+    ],
+    "author": "kakaroto",
+    "contributors": [
+        {
+            "name": "TCGM",
+            "role": "React/Chakra UI conversion"
+        }
+    ],
+    "license": "MIT",
+    "engines": {
+        "node": ">=14.0.0",
+        "npm": ">=6.0.0"
+    }
+}
