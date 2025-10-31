@@ -24,9 +24,10 @@ from version import version
 
 class GUIClass:
     def __init__(self):
-        path = "client/dist"
+        # Use React client (TypeScript) build
+        path = "client-react/build"
         if not os.path.exists(path) and platform.system() == "Darwin":
-            path = os.path.join(os.path.dirname(sys.executable), "client/dist")
+            path = os.path.join(os.path.dirname(sys.executable), "client-react/build")
         eel.init(path)
         self.campaign = None
         self.loadedPath = None
@@ -76,25 +77,27 @@ class GUIClass:
             if not os.path.exists(path):
                 path = os.path.join(os.path.dirname(os.path.dirname(sys.executable)), "Resources", "Electron.app")
             cmd = ["open", "-a", path, "--args", url]
+            return subprocess.Popen(cmd)
         else:
-            # Try npm-installed electron first, then fall back to bundled electron directory
+            # Try npm-installed electron from React client first, then fall back to Vue client
             electron_paths = [
-                "client/node_modules/.bin/electron.cmd",  # npm installed (dev)
-                "client/node_modules/electron/dist/electron.exe",  # npm installed (packaged)
+                "client-react/node_modules/.bin/electron.cmd",  # React client (dev)
+                "client-react/node_modules/electron/dist/electron.exe",  # React client (packaged)
+                "client/node_modules/.bin/electron.cmd",  # Vue client (dev, legacy)
+                "client/node_modules/electron/dist/electron.exe",  # Vue client (packaged, legacy)
                 "electron/electron.exe",  # manually downloaded (legacy)
             ]
             electron_exe = None
             for path in electron_paths:
                 if os.path.exists(path):
-                    electron_exe = path
+                    electron_exe = os.path.abspath(path)  # Convert to absolute path
                     break
             
             if not electron_exe:
-                raise FileNotFoundError("Electron not found. Please run 'npm install' in the client directory.")
+                raise FileNotFoundError("Electron not found. Please run 'npm install' in the client-react directory.")
             
             cmd = [electron_exe, url]
-        
-        return subprocess.Popen(cmd)
+            return subprocess.Popen(cmd)
 
     def loadCampaign(self, file_type, path):
         if path == self.loadedPath:
